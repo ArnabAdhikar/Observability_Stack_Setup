@@ -1,0 +1,500 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+
+---
+# =============================================================================
+# VictoriaMetrics (Metrics Database)
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: victoriametrics
+  namespace: monitoring
+  labels:
+    app: victoriametrics
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: victoriametrics
+  template:
+    metadata:
+      labels:
+        app: victoriametrics
+    spec:
+      containers:
+        - name: victoriametrics
+          image: victoriametrics/victoria-metrics:latest
+          args:
+            - "-storageDataPath=/victoria-metrics-data"
+            - "-retentionPeriod=1"
+          ports:
+            - name: http
+              containerPort: 8428
+          volumeMounts:
+            - name: data
+              mountPath: /victoria-metrics-data
+      volumes:
+        - name: data
+          emptyDir: {}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoriametrics
+  namespace: monitoring
+  labels:
+    app: victoriametrics
+spec:
+  ports:
+    - name: http
+      port: 8428
+      targetPort: 8428
+  selector:
+    app: victoriametrics
+
+---
+# =============================================================================
+# VictoriaLogs (Logs Database)
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: victorialogs
+  namespace: monitoring
+  labels:
+    app: victorialogs
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: victorialogs
+  template:
+    metadata:
+      labels:
+        app: victorialogs
+    spec:
+      containers:
+        - name: victorialogs
+          image: victoriametrics/victoria-logs:latest
+          args:
+            - "-storageDataPath=/victoria-logs-data"
+            - "-retentionPeriod=1"
+          ports:
+            - name: http
+              containerPort: 9428
+          volumeMounts:
+            - name: data
+              mountPath: /victoria-logs-data
+      volumes:
+        - name: data
+          emptyDir: {}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: victorialogs
+  namespace: monitoring
+  labels:
+    app: victorialogs
+spec:
+  ports:
+    - name: http
+      port: 9428
+      targetPort: 9428
+  selector:
+    app: victorialogs
+
+---
+# =============================================================================
+# VictoriaTraces (Traces Database)
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: victoriatraces
+  namespace: monitoring
+  labels:
+    app: victoriatraces
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: victoriatraces
+  template:
+    metadata:
+      labels:
+        app: victoriatraces
+    spec:
+      containers:
+        - name: victoriatraces
+          image: victoriametrics/victoria-traces:latest
+          args:
+            - "-storageDataPath=/victoria-traces-data"
+            - "-retentionPeriod=1"
+          ports:
+            - name: http
+              containerPort: 10428
+          volumeMounts:
+            - name: data
+              mountPath: /victoria-traces-data
+      volumes:
+        - name: data
+          emptyDir: {}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoriatraces
+  namespace: monitoring
+  labels:
+    app: victoriatraces
+spec:
+  ports:
+    - name: http
+      port: 10428
+      targetPort: 10428
+  selector:
+    app: victoriatraces
+
+---
+# =============================================================================
+# Valkey (Cache for Mirador-Core)
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: valkey
+  namespace: monitoring
+  labels:
+    app: valkey
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: valkey
+  template:
+    metadata:
+      labels:
+        app: valkey
+    spec:
+      containers:
+        - name: valkey
+          image: valkey/valkey:latest
+          ports:
+            - name: redis
+              containerPort: 6379
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey
+  namespace: monitoring
+  labels:
+    app: valkey
+spec:
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379
+  selector:
+    app: valkey
+
+---
+# =============================================================================
+# Weaviate (Vector DB for Mirador-Core AI RCA Engine)
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: weaviate
+  namespace: monitoring
+  labels:
+    app: weaviate
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: weaviate
+  template:
+    metadata:
+      labels:
+        app: weaviate
+    spec:
+      containers:
+        - name: weaviate
+          image: semitechnologies/weaviate:latest
+          env:
+            - name: AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED
+              value: "true"
+            - name: DEFAULT_VECTORIZER_MODULE
+              value: "none"
+            - name: PERSISTENCE_DATA_PATH
+              value: "/var/lib/weaviate"
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/weaviate
+      volumes:
+        - name: data
+          emptyDir: {}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: weaviate
+  namespace: monitoring
+  labels:
+    app: weaviate
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+  selector:
+    app: weaviate
+
+---
+# =============================================================================
+# Mirador-Core (Unified Observability Router & AI RCA Backend)
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mirador-core-config
+  namespace: monitoring
+data:
+  config.yaml: |
+    server:
+      port: 8080
+      environment: development
+      log_level: info
+    storage:
+      victoria_metrics:
+        url: "http://victoriametrics:8428"
+      victoria_logs:
+        url: "http://victorialogs:9428"
+      victoria_traces:
+        url: "http://victoriatraces:10428"
+    cache:
+      valkey:
+        nodes: ["valkey:6379"]
+    vector_store:
+      weaviate:
+        host: "weaviate:8080"
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mirador-core
+  namespace: monitoring
+  labels:
+    app: mirador-core
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mirador-core
+  template:
+    metadata:
+      labels:
+        app: mirador-core
+    spec:
+      containers:
+        - name: mirador-core
+          image: ghcr.io/mirastacklabs-ai/mirador-core:latest
+          env:
+            - name: PORT
+              value: "8080"
+            - name: ENVIRONMENT
+              value: "development"
+            - name: LOG_LEVEL
+              value: "info"
+            - name: VM_ENDPOINTS
+              value: "http://victoriametrics:8428"
+            - name: VL_ENDPOINTS
+              value: "http://victorialogs:9428"
+            - name: VT_ENDPOINTS
+              value: "http://victoriatraces:10428"
+            - name: VALKEY_CACHE_NODES
+              value: "valkey:6379"
+            - name: WEAVIATE_HOST
+              value: "weaviate:8080"
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+          volumeMounts:
+            - name: config
+              mountPath: /app/configs
+      volumes:
+        - name: config
+          configMap:
+            name: mirador-core-config
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mirador-core
+  namespace: monitoring
+  labels:
+    app: mirador-core
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+  selector:
+    app: mirador-core
+
+---
+# =============================================================================
+# Telegen (Unified Telemetry Collector DaemonSet)
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: telegen-config
+  namespace: monitoring
+data:
+  telegen.yaml: |
+    agent:
+      service_name: telegen
+
+    selfTelemetry:
+      listen: ":19090"
+      prometheus_namespace: "telegen"
+
+    cloud:
+      aws:
+        enabled: false
+
+    queues:
+      traces:  { mem_limit: "256Mi", max_age: "6h" }
+      logs:    { mem_limit: "256Mi", max_age: "24h" }
+      metrics: { mem_limit: "128Mi", max_age: "5m" }
+
+    backoff:
+      initial: "500ms"
+      max: "30s"
+      multiplier: 2.0
+      jitter: 0.2
+
+    exports:
+      include_signal_metadata: true
+      metadata_fields:
+        enable_category: true
+        enable_subcategory: true
+        enable_source_module: true
+        enable_bpf_component: true
+        enable_description: false
+        enable_collector_type: true
+
+      otlp:
+        send_mode: "failover"
+        grpc:
+          enabled: true
+          endpoint: "mirador-core.monitoring.svc.cluster.local:4317"
+          insecure: true
+          compression: "gzip"
+          timeout: "30s"
+
+    pipelines:
+      metrics:
+        also_expose_prometheus: true
+      traces:
+        enabled: true
+      logs:
+        enabled: true
+        filelog:
+          include: ["/var/log/pods/*/*.log", "/var/log/containers/*.log"]
+          position_file: "/var/lib/telegen/positions.json"
+
+    profiling:
+      enabled: false
+
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: telegen
+  namespace: monitoring
+  labels:
+    app: telegen
+spec:
+  selector:
+    matchLabels:
+      app: telegen
+  template:
+    metadata:
+      labels:
+        app: telegen
+    spec:
+      hostPID: true
+      hostNetwork: true
+      containers:
+        - name: telegen
+          image: ghcr.io/mirastacklabs-ai/telegen:latest
+          args:
+            - "--config=/etc/telegen/telegen.yaml"
+          securityContext:
+            privileged: true
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+              hostPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+              hostPort: 4318
+            - name: self-metrics
+              containerPort: 19090
+          volumeMounts:
+            - name: config
+              mountPath: /etc/telegen
+            - name: host-var-log
+              mountPath: /var/log
+              readOnly: true
+            - name: host-docker-containers
+              mountPath: /var/lib/docker/containers
+              readOnly: true
+            - name: host-sys-kernel-debug
+              mountPath: /sys/kernel/debug
+            - name: position-store
+              mountPath: /var/lib/telegen
+      volumes:
+        - name: config
+          configMap:
+            name: telegen-config
+        - name: host-var-log
+          hostPath:
+            path: /var/log
+        - name: host-docker-containers
+          hostPath:
+            path: /var/lib/docker/containers
+        - name: host-sys-kernel-debug
+          hostPath:
+            path: /sys/kernel/debug
+        - name: position-store
+          hostPath:
+            path: /var/lib/telegen
+            type: DirectoryOrCreate
